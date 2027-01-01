@@ -1,0 +1,31 @@
+{
+  "name": "@yard-sh/sdk",
+  "version": "1.0.0",
+  "description": "Yard's SDK for JavaScript and TypeScript: license keys, updates, webhooks and the whole API",
+  "homepage": "https://docs.yard.sh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yard-sh/yard-js.git"
+  },
+  "bugs": "https://github.com/yard-sh/yard-js/issues",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./node": "./dist/node.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p src"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^6.0.3"
+  }
+}
