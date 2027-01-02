@@ -32,7 +32,11 @@ function isFromYard({ redirected, status, headers }: Response): boolean {
 }
 
 /** The time limit is for the whole answer, except a file's, which may take as long as it needs. */
-async function answerOf(ask: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+export async function answerOf(
+  ask: typeof fetch,
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
   const late = new AbortController();
   const timer = setTimeout(
     () => late.abort(new YardError("Yard didn't answer in time")),

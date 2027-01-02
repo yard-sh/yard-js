@@ -10,6 +10,13 @@ import type { UpdateFile } from './generated/models/index.js';
 import { YardError } from './error.js';
 import type { Yard } from './yard.js';
 
+export {
+  SignedOutError,
+  UserSession,
+  type SessionStore,
+  type UserSessionOptions,
+} from './session.js';
+
 /**
  * This device's ID for license checks, kept in `file`: a random one, made the first time. Keep it
  * in your app's data folder, where an update of the app leaves it.

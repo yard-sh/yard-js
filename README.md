@@ -1,12 +1,12 @@
 # Yard SDK for JavaScript and TypeScript
 
-License keys, updates, webhooks and the whole [Yard API](https://docs.yard.sh/api/getting-started/introduction).
+License keys, updates, sign-in, webhooks and the whole [Yard API](https://docs.yard.sh/api/getting-started/introduction).
 
 ```sh
 npm install @yard-sh/sdk
 ```
 
-It has no dependencies, and runs in Node.js 22 and later, Electron, Workers and web pages.
+It runs in Node.js 22 and later, Electron, Workers and web pages.
 
 ## Check a license key
 
@@ -56,6 +56,27 @@ if (file) await downloadTo(yard, file, 'update.zip');
 
 - **Yard doesn't read meaning into your versions,** so your app says how two of them sort.
 - **`downloadTo` saves the file under its name once it is complete** and its SHA-256 is the one Yard has. Without Node.js, `yard.download(file)` answers the `Response`.
+
+## Sign a user in
+
+```ts
+import { UserSession } from '@yard-sh/sdk/node';
+
+const session = new UserSession({
+  signInAddress: 'https://auth.yard.sh/PROJECT_ID',
+  clientId: 'CLIENT_ID', // a "Desktop or phone app" client, which returns to http://127.0.0.1/callback
+  store, // `load` and `save` a text in the system's keychain
+});
+const yard = new Yard({ accessToken: session.accessToken });
+
+if (!(await session.isSignedIn())) await session.signIn();
+const user = await yard.yardAuth.getUserInfo({ team, project, clientId });
+```
+
+- **The user signs in with their own browser.** The app never hears of one who closes the page, so offer a way to stop, with `signIn({ signal })`, or to begin again.
+- **The access token is renewed by itself.** Each renewal ends the one before, so use one `UserSession`, in one process.
+- **A `SignedOutError`** means the sign-in has ended. Sign the user in again.
+- **[A `store`, written out](https://docs.yard.sh/sdks/javascript/sign-a-user-in).** Without one, the sign-in ends with your app.
 
 ## Read a webhook
 

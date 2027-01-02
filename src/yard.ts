@@ -1,8 +1,9 @@
 import * as apis from './generated/apis/index.js';
 import type { UpdateFile, UpdateRelease } from './generated/models/index.js';
 import { Configuration, type Middleware } from './generated/runtime.js';
-import { SDK_VERSION, YARD_VERSION } from './generated/version.js';
+import { YARD_VERSION } from './generated/version.js';
 import { checkLicense, type LicenseCheck, type LicenseCheckRequest } from './licenses.js';
+import { nameOf } from './name.js';
 import { sender, type Send } from './send.js';
 import { checkForUpdate, type UpdateCheckRequest } from './updates.js';
 
@@ -17,7 +18,10 @@ export interface YardOptions {
   apiKey?: Credential;
   /** Your user's license key, for the calls in `updates`. */
   licenseKey?: Credential;
-  /** The Yard Auth access token your app got for its user, for the calls in `yardAuth`. */
+  /**
+   * The Yard Auth access token your app got for its user, for the calls in `yardAuth`. In Node.js
+   * and Electron, `UserSession` from `@yard-sh/sdk/node` signs the user in and has it.
+   */
   accessToken?: Credential;
   /** Your app's name and version, such as `MyApp/2.1`, which each call names beside the SDK's. */
   app?: string;
@@ -129,13 +133,6 @@ export class Yard {
   ): Promise<Response> {
     return this.#send(file.downloadUrl, { headers: this.#headers, signal });
   }
-}
-
-/** A web page has the browser's name for it, and may not set another across sites. */
-function nameOf(app?: string): Record<string, string> {
-  if ('location' in globalThis && globalThis.location) return {};
-  const name = `yard-js/${SDK_VERSION} (${YARD_VERSION})`;
-  return { 'User-Agent': app ? `${name} ${app}` : name };
 }
 
 /** The credential for one of the document's security schemes, or none. */
