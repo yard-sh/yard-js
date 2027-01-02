@@ -5,13 +5,15 @@ import type { AddressInfo } from 'node:net';
 import * as oauth from 'oauth4webapi';
 import { errorFrom, YardError } from './error.js';
 import { nameOf } from './name.js';
-import { answerOf } from './send.js';
+import { answerOf, sleep } from './send.js';
 
 const SCOPES = 'openid email offline_access yard_account';
 /** How long Yard keeps a sign-in that nobody has finished. */
 const SIGN_IN_ENDS_MS = 60 * 60_000;
 /** How long before it runs out a token is renewed, so that none does on its way. */
 const RENEW_EARLY_MS = 60_000;
+/** The longest to wait before asking again after Yard couldn't be asked. */
+const MAX_BACKOFF_SECONDS = 10;
 
 /**
  * Where your app keeps who is signed in. Use the system's keychain, not a file others can read, and
@@ -29,7 +31,8 @@ export interface UserSessionOptions {
   signInAddress: string;
   /**
    * The ID of a **Desktop or phone app** client, which lists `http://127.0.0.1/callback` under
-   * **Return Addresses**. It is no secret, so build it into your app.
+   * **Return Addresses**, or of a **Device with no browser** client for `signInWithCode`. It is no
+   * secret, so build it into your app.
    */
   clientId: string;
   /** Where to keep the sign-in between launches. Without one, it ends with your app. */
@@ -42,7 +45,17 @@ export interface UserSessionOptions {
   fetch?: typeof fetch;
 }
 
-/** Nobody is signed in, or their sign-in has ended. Call `signIn` again. */
+/** What to show a user who signs in on another device. */
+export interface SignInCode {
+  /** Nine digits to type in at `address`. Show them in groups of three. */
+  code: string;
+  /** The page to open on a phone or computer. */
+  address: string;
+  /** When the code stops working. */
+  expiresAt: Date;
+}
+
+/** Nobody is signed in, or their sign-in has ended. Sign them in again. */
 export class SignedOutError extends YardError {
   override name = 'SignedOutError';
 }
@@ -54,8 +67,9 @@ interface Tokens {
 }
 
 /**
- * Your app's user, signed in with Yard Auth in their own browser. Make one for your app, and use
- * it in one process only: each renewal of a token ends the one before.
+ * Your app's user, signed in with Yard Auth in their own browser, or with a code on another device.
+ * Make one for your app, and use it in one process only: each renewal of a token ends the one
+ * before.
  *
  * ```ts
  * const session = new UserSession({ signInAddress, clientId, store });
@@ -116,9 +130,7 @@ export class UserSession {
             ),
           ),
         );
-        await this.#renewing?.catch(() => {});
-        await this.#keep(tokensOf(tokens));
-        this.#tokens = Promise.resolve(tokensOf(tokens));
+        await this.#signedIn(tokensOf(tokens));
         show("You're signed in", 'You can close this page and go back to the app.');
       } catch (error) {
         show("You're not signed in", 'Go back to the app and try again.');
@@ -127,6 +139,69 @@ export class UserSession {
     } finally {
       browser.stop();
     }
+  }
+
+  /**
+   * Signs the user in on another device, for a game console, a TV or a computer with no browser:
+   * hands you a code to `show`, and answers once they have typed it in and said yes. Needs the ID
+   * of a **Device with no browser** client. Throws a {@link YardError} whose `code` is `timed_out`
+   * when nobody confirmed the code before it ran out, and then you can ask for another.
+   */
+  async signInWithCode({
+    show,
+    signal,
+  }: {
+    show: (code: SignInCode) => unknown;
+    signal?: AbortSignal;
+  }): Promise<void> {
+    signal?.throwIfAborted();
+    const yard = await this.#discovered();
+    const device = await understood(async () =>
+      oauth.processDeviceAuthorizationResponse(
+        yard,
+        this.#client,
+        await oauth.deviceAuthorizationRequest(
+          yard,
+          this.#client,
+          oauth.None(),
+          { scope: SCOPES },
+          { ...this.#sending(), signal },
+        ),
+      ),
+    );
+    const expiresAt = new Date(Date.now() + device.expires_in * 1000);
+    await show({ code: device.user_code, address: device.verification_uri, expiresAt });
+    for (let wait = device.interval ?? 5; new Date() <= expiresAt;) {
+      try {
+        const answer = await understood(async () =>
+          oauth.processDeviceCodeResponse(
+            yard,
+            this.#client,
+            await oauth.deviceCodeGrantRequest(
+              yard,
+              this.#client,
+              oauth.None(),
+              device.device_code,
+              { ...this.#sending(), signal },
+            ),
+          ),
+        );
+        return await this.#signedIn(tokensOf(answer));
+      } catch (error) {
+        if (!(error instanceof YardError)) throw error;
+        const { code, status } = error;
+        if (code === 'expired_token') break;
+        if (code === 'slow_down') {
+          wait += 5;
+        } else if (status === null || status === 429 || status >= 500) {
+          wait = Math.max(wait, Math.min(wait * 2, MAX_BACKOFF_SECONDS));
+        } else if (code !== 'authorization_pending') {
+          throw error;
+        }
+      }
+      await sleep(wait * 1000, signal);
+    }
+    throw new YardError('Nobody confirmed the code in time', { code: 'timed_out' });
   }
 
   /**
@@ -164,6 +239,12 @@ export class UserSession {
         await oauth.revocationRequest(yard, this.#client, oauth.None(), token, this.#sending()),
       );
     });
+  }
+
+  async #signedIn(tokens: Tokens): Promise<void> {
+    await this.#renewing?.catch(() => {});
+    await this.#keep(tokens);
+    this.#tokens = Promise.resolve(tokens);
   }
 
   /** A refresh token works once, so nothing may ask for a second renewal beside this one. */

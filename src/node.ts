@@ -6,14 +6,16 @@ import { dirname } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream } from 'node:stream/web';
-import type { UpdateFile } from './generated/models/index.js';
+import type { DownloadFile, UpdateFile } from './generated/models/index.js';
 import { YardError } from './error.js';
+import type { LicenseStore } from './licenses.js';
 import type { Yard } from './yard.js';
 
 export {
   SignedOutError,
   UserSession,
   type SessionStore,
+  type SignInCode,
   type UserSessionOptions,
 } from './session.js';
 
@@ -36,13 +38,24 @@ export function deviceId(file: string): string {
   }
 }
 
+/** Keeps the last license check in `file`, for `checkLicense`'s `store`. */
+export function licenseFile(file: string): LicenseStore {
+  return {
+    load: () => (existsSync(file) ? readFileSync(file, 'utf8') : null),
+    save: (text) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    },
+  };
+}
+
 /**
  * Downloads a file of an update to `path`, which it appears at once it is complete and its SHA-256
  * is the one Yard has. Throws, and leaves nothing behind, when it isn't.
  */
 export async function downloadTo(
   yard: Yard,
-  file: UpdateFile,
+  file: UpdateFile | DownloadFile,
   path: string,
   {
     signal,

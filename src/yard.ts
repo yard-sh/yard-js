@@ -1,11 +1,31 @@
 import * as apis from './generated/apis/index.js';
-import type { UpdateFile, UpdateRelease } from './generated/models/index.js';
+import type {
+  DownloadFile,
+  PendingFulfillment,
+  UpdateFile,
+  UpdateRelease,
+} from './generated/models/index.js';
 import { Configuration, type Middleware } from './generated/runtime.js';
 import { YARD_VERSION } from './generated/version.js';
+import { YardError } from './error.js';
 import { checkLicense, type LicenseCheck, type LicenseCheckRequest } from './licenses.js';
 import { nameOf } from './name.js';
+import {
+  deliverMyPurchases,
+  deliverPurchases,
+  type Deliveries,
+  type DeliverMyPurchasesRequest,
+  type DeliverPurchasesRequest,
+  type UndeliveredPurchase,
+} from './purchases.js';
 import { sender, type Send } from './send.js';
-import { checkForUpdate, type UpdateCheckRequest } from './updates.js';
+import {
+  checkForMyUpdate,
+  checkForUpdate,
+  type MyUpdate,
+  type MyUpdateCheckRequest,
+  type UpdateCheckRequest,
+} from './updates.js';
 
 /** A credential, or what answers it at the moment of a call. */
 export type Credential = string | (() => string | Promise<string>);
@@ -70,6 +90,7 @@ export class Yard {
 
   readonly #send: Send;
   readonly #headers: Record<string, string>;
+  readonly #accessToken: () => Promise<string>;
   /** An app waits for its license check to start, so this one never waits for Yard's rate limit. */
   readonly #licensesAtOnce: apis.LicensesApi;
 
@@ -78,6 +99,7 @@ export class Yard {
     const ask = options.fetch ?? ((url, init) => fetch(url, init));
     this.#send = sender(ask, options.maxWaitSeconds ?? 60);
     this.#headers = nameOf(options.app);
+    this.#accessToken = () => credentialFor(options, 'YardAuthToken');
 
     const configuration = (fetchApi: Send) =>
       new Configuration({
@@ -107,8 +129,9 @@ export class Yard {
 
   /**
    * Checks a license key, and activates the device you name. It never throws: when Yard couldn't
-   * be asked, it says so, which is not the same as an invalid key. Check once at launch and keep
-   * the answer, since every install shares your API key's rate limit.
+   * be asked, it says so, which is not the same as an invalid key, and with a `store` also what the
+   * last check found. Check once at launch and keep the answer, since every install shares your API
+   * key's rate limit.
    */
   checkLicense(request: LicenseCheckRequest): Promise<LicenseCheck> {
     return checkLicense(this.#licensesAtOnce, request);
@@ -124,14 +147,50 @@ export class Yard {
   }
 
   /**
-   * Downloads a file of an update. Its address carries what it needs, so no credential is sent with
-   * it. In Node.js, `downloadTo` from `@yard-sh/sdk/node` saves it and checks that it arrived whole.
+   * Looks for a newer release for the user who signed in with Yard Auth, in an app without license
+   * keys. Answers null when there is none. Needs the `accessToken`.
    */
-  download(
-    file: Pick<UpdateFile, 'downloadUrl'>,
+  checkForMyUpdate(request: MyUpdateCheckRequest): Promise<MyUpdate | null> {
+    return checkForMyUpdate(this.yardAuth, request);
+  }
+
+  /**
+   * Downloads a file that `checkForUpdate` or `checkForMyUpdate` answered. One for a signed-in user
+   * is asked for with their access token, which Yard alone gets, and throws a {@link YardError}
+   * whose `code` is `download_locked` when it isn't for them. In Node.js, `downloadTo` from
+   * `@yard-sh/sdk/node` saves the file and checks that it arrived whole.
+   */
+  async download(
+    file: Pick<UpdateFile, 'downloadUrl'> | DownloadFile,
     { signal }: { signal?: AbortSignal } = {},
   ): Promise<Response> {
-    return this.#send(file.downloadUrl, { headers: this.#headers, signal });
+    if (!('access' in file))
+      return this.#send(file.downloadUrl, { headers: this.#headers, signal });
+    if (!file.downloadUrl) {
+      throw new YardError(`This user may not download ${file.filename}`, {
+        code: 'download_locked',
+      });
+    }
+    const headers = { ...this.#headers, Authorization: `Bearer ${await this.#accessToken()}` };
+    return this.#send(file.downloadUrl, { headers, signal });
+  }
+
+  /**
+   * Gives every purchase of a consumable that is waiting to be delivered to its buyer, with your
+   * `deliver`, and then tells Yard. Run it on your server, when a purchase's webhook arrives and
+   * now and then besides, one at a time. Goes on past one that fails, which comes again next time.
+   */
+  deliverPurchases(request: DeliverPurchasesRequest): Promise<Deliveries<PendingFulfillment>> {
+    return deliverPurchases(this.fulfillments, request);
+  }
+
+  /**
+   * Gives the signed-in user the consumables they bought and haven't got yet, with your `deliver`,
+   * and then tells Yard. For an app that keeps what it gives on the user's own device: run it at
+   * launch and after a checkout. Needs the `accessToken`.
+   */
+  deliverMyPurchases(request: DeliverMyPurchasesRequest): Promise<Deliveries<UndeliveredPurchase>> {
+    return deliverMyPurchases(this.yardAuth, request);
   }
 }
 

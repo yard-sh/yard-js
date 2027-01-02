@@ -32,6 +32,10 @@ export interface DownloadFile {
      */
     access: DownloadAccess;
     /**
+     * The SHA-256 of the file's content, in hex. Null when none is recorded.
+     */
+    contentHash: string | null;
+    /**
      * The file's media type. Null when none was recorded.
      */
     contentType: string | null;
@@ -60,6 +64,7 @@ export interface DownloadFile {
  */
 export function instanceOfDownloadFile(value: object): value is DownloadFile {
     if (!('access' in value) || value['access'] === undefined) return false;
+    if ((!('contentHash' in (value as Record<string, any>)) && !('content_hash' in (value as Record<string, any>))) || ((value as Record<string, any>)['contentHash'] === undefined && (value as Record<string, any>)['content_hash'] === undefined)) return false;
     if ((!('contentType' in (value as Record<string, any>)) && !('content_type' in (value as Record<string, any>))) || ((value as Record<string, any>)['contentType'] === undefined && (value as Record<string, any>)['content_type'] === undefined)) return false;
     if ((!('downloadUrl' in (value as Record<string, any>)) && !('download_url' in (value as Record<string, any>))) || ((value as Record<string, any>)['downloadUrl'] === undefined && (value as Record<string, any>)['download_url'] === undefined)) return false;
     if ((!('fileId' in (value as Record<string, any>)) && !('file_id' in (value as Record<string, any>))) || ((value as Record<string, any>)['fileId'] === undefined && (value as Record<string, any>)['file_id'] === undefined)) return false;
@@ -79,6 +84,7 @@ export function DownloadFileFromJSONTyped(json: any, ignoreDiscriminator: boolea
     return {
         
         'access': DownloadAccessFromJSON(json['access']),
+        'contentHash': json['content_hash'],
         'contentType': json['content_type'],
         'downloadUrl': json['download_url'],
         'fileId': json['file_id'],
@@ -99,6 +105,7 @@ export function DownloadFileToJSONTyped(value?: DownloadFile | null, ignoreDiscr
     return {
         
         'access': DownloadAccessToJSON(value['access']),
+        'content_hash': value['contentHash'],
         'content_type': value['contentType'],
         'download_url': value['downloadUrl'],
         'file_id': value['fileId'],
